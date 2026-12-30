@@ -2,13 +2,13 @@
 
 ![Herdr Reconnect: locked out of a machine? One click gets you back. The sidebar shows devbox as unreachable with a ⟳ button, the Tailscale login page opens in the browser, and devbox is connected again.](social.png)
 
-A ⟳ button in the spaces list of the [Herdr](https://herdr.dev) desktop app. When a machine can't be reached because Tailscale SSH wants a new login check, click ⟳ and the login page opens in your browser. Approve it, and Herdr connects again by itself.
+A ⟳ button in the spaces list of the [Herdr](https://herdr.dev) desktop app. When a machine can't be reached because Tailscale SSH or Cloudflare Access wants a new login, click ⟳ and the login page opens in your browser. Approve it, and Herdr connects again by itself.
 
 ![Click ⟳ and the Tailscale login page opens in your browser](button.png)
 
 - **A button where you need it.** Each machine that is not connected gets a ⟳ next to its state in the sidebar.
 - **A key too.** `ctrl-space shift-r` does the same for every machine that shows a ⟳.
-- **Nothing to set up.** The machine's SSH target comes from Herdr's own machine list (`hc machine ls`). The button adds no settings and stores nothing. (The spaces list it comes from keeps its own state, such as folded machines, as Herdr's spaces mod does.)
+- **Nothing to set up.** The machine's SSH target comes from Herdr's own machine list (`hc machine ls`), and the Cloudflare Access hostname comes from your SSH config. The button adds no settings and stores nothing. (The spaces list it comes from keeps its own state, such as folded machines, as Herdr's spaces mod does.)
 - **Everything the spaces list already does.** It's Herdr's own spaces mod (0.1.16) with the button added.
 
 ![The spaces list with an unreachable machine](preview.png)
@@ -16,6 +16,10 @@ A ⟳ button in the spaces list of the [Herdr](https://herdr.dev) desktop app. W
 ## Why
 
 Tailscale SSH can ask for a new login check after some time. `ssh` then prints a `login.tailscale.com` URL and waits. Herdr connects in the background, so you never see that URL: the machine just shows **unreachable**. The ⟳ gets the URL for you.
+
+A machine behind a Cloudflare Tunnel has the same problem. When its `ProxyCommand` is `cloudflared access ssh`, the connection needs a Cloudflare Access token, and that token expires. The ⟳ starts the Access login first, then tests ssh.
+
+Herdr can also show **needs login**, for example when your SSH agent was locked. It then retries at most every 10 minutes. When ssh works, the ⟳ makes Herdr connect immediately.
 
 ## Install
 
@@ -47,7 +51,7 @@ and give `keys.json` the same key in a section named after that layout, `layout:
 
 ### With space folders
 
-Use [space folders](https://github.com/jankeesvw/herdr-space-folders) by Jankees van Woezik? Keep it, and add the button to it with `patches/space-folders.patch` (83 lines and the icon):
+Use [space folders](https://github.com/jankeesvw/herdr-space-folders) by Jankees van Woezik? Keep it, and add the button to it with `patches/space-folders.patch` (the button, three script files and the icon):
 
 ```sh
 patch -p1 -d ~/.config/herdr-app/mods/space-folders < herdr-reconnect/patches/space-folders.patch
@@ -66,7 +70,7 @@ The key goes through space folders' own command loop, next to its `next` and `pr
 
 To add the button to another spaces mod, port these parts from `mods/spaces-reconnect/main.js` (`patches/space-folders.patch` is a worked example):
 
-1. `LOGIN`, `loggingIn`, `loginResult()`, `openLogin()` and `loginable()`: copy them as they are, under the imports. Add `exec` and `notify` to the `herdr` import and `Button` to the `gpui-base` import if the mod doesn't import them.
+1. The login: copy `login.js`, `tailscale.js` and `cloudflare.js` into the mod's folder. Import `loggingIn`, `openLogin` and `loginable` from `./login.js`, and add `Button` to the `gpui-base` import if the mod doesn't import it.
 2. The icon: copy `rotate-cw.svg` into the mod's folder and change the path in `svg("mods/<your mod>/rotate-cw.svg")`.
 3. The button: add it to the machine header, after the state text. The condition is `m && loginable(machine)`. Drop `!rebuilt` if the mod has no `rebuilt()` (space folders has none). Its click calls `openLogin(machine, cx)`.
 4. The key (optional): if the mod already has a `nextCommand()` loop, add `if (c === "login") …` to that loop, with that loop's `cx`. Don't start a second loop: two loops take commands from each other, so `login` or the mod's own commands get lost. Only a mod with no loop gets the loop from `init()`, with `nextCommand` and `checking` added to the import.
@@ -75,24 +79,29 @@ Then run `herdr-app check` on the mod.
 
 ## What it runs
 
-When you click ⟳ (or press the key), and only then, the mod runs this on your computer:
+When you click ⟳ (or press the key), and only then, the mod runs these commands on your computer:
 
 ```sh
+ssh -G -- <target>                                             # reads your SSH config
+cloudflared access login --quiet --auto-close https://<host>   # only for a Cloudflare Access machine
 ssh -o BatchMode=yes -o ConnectTimeout=10 -- <target> true
+hc machine login <name>                                        # only for "needs login", when ssh works
 ```
 
 - `<target>` is the machine's SSH target from `hc machine ls`, passed as one argument. Machines that Herdr reaches with `--via` get no button.
+- `cloudflared` runs only when the machine's `ProxyCommand` is `cloudflared access ssh --hostname <host>` (or `access tcp`). It opens the browser only when its token has expired.
+- `hc machine login` runs inside `script`, because it needs a terminal. ssh connected without a prompt before that, so there is nothing to type.
 - `BatchMode=yes`: ssh never asks for a password or a key.
-- Only a line `# To authenticate, visit: https://login.tailscale.com/…` from that output is used. Its URL is opened with `open` (macOS) or `xdg-open` (Linux). No other URL is ever opened.
-- ssh waits until you approve the login (at most 5 minutes), then stops. Herdr then connects to the machine again by itself.
-- While ssh waits, the ⟳ is dimmed, and a second click or key press doesn't start a second ssh.
-- If it fails, a notification tells you why: `ssh`, `open` or `xdg-open` is missing, the browser didn't open, the login timed out, or ssh couldn't reach the machine. If ssh connects with no login, a notification tells you that too.
+- Only a line `# To authenticate, visit: https://login.tailscale.com/…` from that output is used. Its URL is opened with `open` (macOS) or `xdg-open` (Linux). The mod opens no other URL. `cloudflared` opens its own login page.
+- `cloudflared` and ssh each wait until you approve the login (at most 5 minutes), then stop. Herdr then connects to the machine again by itself.
+- While a login runs, the ⟳ is dimmed, and a second click or key press doesn't start a second login.
+- If it fails, a notification tells you why: the Cloudflare login didn't finish, `ssh`, `open` or `xdg-open` is missing, the browser didn't open, the login timed out, or ssh couldn't reach the machine. If ssh connects with no login, a notification tells you that too.
 
-Nothing is written to disk. The only network traffic is the SSH connection and the Tailscale login page (`https://login.tailscale.com/…`) that your browser opens.
+The mod writes nothing to disk. `cloudflared` keeps its token in `~/.cloudflared`, as it does without the mod. The only network traffic is the SSH connection, the Cloudflare Access login, and the login page that your browser opens.
 
 ## Herdr TUI
 
-Use the Herdr TUI instead? It has no sidebar buttons, but a key does the same. Put this in `~/.config/herdr/config.toml`, with your machine's SSH host in place of `my-machine`:
+Use the Herdr TUI instead? It has no sidebar buttons, but a key does the Tailscale login. Put this in `~/.config/herdr/config.toml`, with your machine's SSH host in place of `my-machine`:
 
 ```toml
 [[keys.command]]

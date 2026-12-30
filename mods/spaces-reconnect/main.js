@@ -2,85 +2,13 @@
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
-// herdr-reconnect: a machine that can't be reached gets a ⟳ button. It opens the
-// Tailscale SSH login page for that machine in the browser (see openLogin).
+// herdr-reconnect: a machine that isn't connected gets a ⟳ button. It opens the
+// Tailscale SSH or Cloudflare Access login page in the browser (see login.js).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Button } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, notify, exec, hc, theme, shared, setShared, watchFolder, window, layout, nextCommand, checking } from "herdr";
-
-// Asks ssh for the machine's Tailscale SSH check page and opens it in the
-// browser. The target comes from `hc machine ls`; nothing is stored. BatchMode:
-// ssh never prompts. Only a login.tailscale.com URL is opened. ssh keeps waiting
-// until the login is done (at most 290 s); Herdr then reconnects by itself.
-// Exit codes: 0 done, 3 the browser didn't open, 124 timed out, 127 a command
-// is missing, else ssh's own. "opened" on stdout: the login page was opened.
-const LOGIN = `
-command -v ssh >/dev/null 2>&1 || { echo "ssh is not installed." >&2; exit 127; }
-if command -v open >/dev/null 2>&1; then opener=open
-elif command -v xdg-open >/dev/null 2>&1; then opener=xdg-open
-else echo "open or xdg-open is not installed." >&2; exit 127; fi
-{
-  ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$1" true 2>&1 &
-  ssh=$!
-  echo "@@ pid $ssh"
-  (sleep 290; kill "$ssh") >/dev/null 2>&1 &
-  watch=$!
-  wait "$ssh"; code=$?
-  kill "$watch" 2>/dev/null
-  echo "@@ exit $code"
-} | {
-  opened=0; code=1; last=
-  while IFS= read -r line; do
-    case $line in
-      "@@ pid "*) pid=\${line#"@@ pid "} ;;
-      "@@ exit "*) code=\${line#"@@ exit "}; break ;;
-      "# To authenticate, visit: https://login.tailscale.com/"*)
-        url=\${line#"# To authenticate, visit: "}
-        url=\${url%%[!A-Za-z0-9/:.]*}
-        if [ "$opened" = 0 ]; then
-          "$opener" "$url" >/dev/null 2>&1 || { kill "$pid" 2>/dev/null; echo "$opener could not open the login page." >&2; exit 3; }
-          opened=1; echo opened
-        fi ;;
-      ?*) last=$line ;;
-    esac
-  done
-  [ "$code" = 0 ] && exit 0
-  [ "$code" = 143 ] && exit 124
-  [ -n "$last" ] && echo "$last" >&2
-  exit "$code"
-}`;
-
-// Machines with a login running now: a second click or key press waits for it.
-const loggingIn = new Set();
-
-function loginResult(name, r) {
-  const opened = r.stdout.includes("opened");
-  const why = r.stderr.trim().split("\n")[0];
-  if (r.code === 0) return opened ? null : { title: `${name} needs no Tailscale login`, body: "ssh connected. Herdr connects again by itself.", level: "info" };
-  if (r.code === 124) return { title: `Tailscale login for ${name} timed out`, body: "The login was not approved in 5 minutes. Click ⟳ to try again.", level: "warning" };
-  if (r.code === 3 || r.code === 127) return { title: `Can't log in to ${name}`, body: why, level: "error" };
-  return { title: opened ? `Tailscale login for ${name} didn't finish` : `Can't reach ${name}`, body: why || `ssh stopped with code ${r.code}.`, level: "error" };
-}
-
-// Runs LOGIN for one machine, once at a time. Redraws when it starts and ends.
-function openLogin(machine, cx) {
-  const name = machine.name;
-  if (loggingIn.has(name)) return;
-  loggingIn.add(name);
-  cx.notify();
-  cx.spawn(async (cx) => {
-    let n;
-    try { n = loginResult(name, await exec("sh", ["-c", LOGIN, "sh", machine.target], { timeout: 300000 })); }
-    catch (e) { n = { title: `Can't log in to ${name}`, body: String(e?.message ?? e), level: "error" }; }
-    loggingIn.delete(name);
-    if (n) notify(n);
-    cx.notify();
-  });
-}
-
-// Machines the ⟳ button is for: saved over plain ssh, and not connected.
-const loginable = (machine) => machine && !machine.via && machine.target && machine.state !== "connected" && machine.state !== "needs_login";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, nextCommand, checking } from "herdr";
+import { loggingIn, openLogin, loginable } from "./login.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -462,8 +390,8 @@ export default class Spaces extends View {
         .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(!rebuilt && loginable(machine), el => el.child(Button.new(`machine-login-${m}`).flex_none().px(3).rounded(4).tab_index(0)
-            .accessibility_label(loggingIn.has(m) ? `Waiting for the Tailscale login for ${m}` : `Log in to ${m} with Tailscale`)
-            .tooltip(loggingIn.has(m) ? "Waiting for the login in the browser…" : "Log in with Tailscale (opens the browser)")
+            .accessibility_label(loggingIn.has(m) ? `Waiting for the login for ${m}` : `Log in to ${m}`)
+            .tooltip(loggingIn.has(m) ? "Waiting for the login in the browser…" : "Log in and connect again (can open the browser)")
             .disabled(loggingIn.has(m)).when(loggingIn.has(m), el => el.opacity(0.4))
             .when(!loggingIn.has(m), el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
             .on_click((_e, cx) => { cx.stop_propagation(); openLogin(machine, cx); }).child(svg("mods/spaces-reconnect/rotate-cw.svg").size(12))))
