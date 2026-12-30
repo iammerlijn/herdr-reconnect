@@ -27,7 +27,7 @@ Herdr's spaces list with a ⟳ button on each machine that isn't connected. A cl
 - **Login** in three files beside `main.js`:
   - `login.js`: `openLogin(machine, cx)` (one login per machine at a time, in a `loggingIn` set) runs the steps in order; `loginable(machine)`; `RECONNECT` (`hc machine login` inside `script`, whose arguments differ on macOS and Linux).
   - `tailscale.js`: `LOGIN` (the script), `sshLogin(target)` (`exec("sh", ["-c", LOGIN, "sh", target], {timeout: 300000})`), `loginResult()` (exit code to notification).
-  - `cloudflare.js`: `cloudflareAccess(config)` (the `ssh -G` output to the login URL) and `cloudflareLogin(machine, exec)`. Test: `node --test` in the mod's folder.
+  - `cloudflare.js`: `cloudflareAccess(config)` (the `ssh -G` output to the login URL) and `cloudflareLogin(machine, exec)`. Tests: `node --test` in the mod's folder (`cloudflare.test.mjs`, `login.test.mjs`).
 - **Icon** `mods/spaces-reconnect/rotate-cw.svg`: Lucide `rotate-cw`, `stroke="currentColor"`.
 - **Layout** `examples/main-reconnect.json` (copy it to `layouts/`): Herdr's `main` 0.1.16 with the `spaces` block's mod set to `spaces-reconnect`.
 - **Keys** `keys.json`: `layout:main-reconnect` → `ctrl-space shift-r`: `spaces-reconnect.login`.

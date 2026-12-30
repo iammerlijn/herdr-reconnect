@@ -13,9 +13,19 @@ test("uses a hostname written in the ProxyCommand", () => {
   assert.equal(cloudflareAccess(config("cloudflared access ssh --loglevel error --hostname=ssh.example.com")).url, "https://ssh.example.com");
 });
 
+test("reads quoted arguments", () => {
+  const box = { command: "cloudflared", url: "https://box.example.com" };
+  assert.deepEqual(cloudflareAccess(config('cloudflared access ssh --hostname "%h"')), box);
+  assert.deepEqual(cloudflareAccess(config("cloudflared access ssh --hostname='%h'")), box);
+  assert.deepEqual(cloudflareAccess(config('cloudflared access ssh "--hostname=%h"')), box);
+  assert.equal(cloudflareAccess(config('"/opt/my bin/cloudflared" access ssh --hostname "%h"')).command, "/opt/my bin/cloudflared");
+});
+
 test("ignores other hosts", () => {
   assert.equal(cloudflareAccess(config("/opt/homebrew/bin/tailscale nc %h %p")), null);
   assert.equal(cloudflareAccess(config(null)), null);
+  assert.equal(cloudflareAccess(config("cloudflared access ssh")), null);
+  assert.equal(cloudflareAccess(config("cloudflared access ssh --hostname")), null);
 });
 
 test("rejects a hostname that is not a plain host", () => {
@@ -35,14 +45,14 @@ const box = { name: "box", target: "box" };
 
 test("logs in with cloudflared and reports a failure", async () => {
   const ok = fakeExec("cloudflared access ssh --hostname %h", { code: 0, stdout: "", stderr: "" });
-  assert.equal(await cloudflareLogin(box, ok.exec), null);
+  assert.deepEqual(await cloudflareLogin(box, ok.exec), { opened: false, failed: null });
   assert.deepEqual(ok.calls[1], ["cloudflared", "access", "login", "--quiet", "--auto-close", "https://box.example.com"]);
   const bad = fakeExec("cloudflared access ssh --hostname %h", { code: 1, stdout: "", stderr: "first\nlogin failed\n" });
-  assert.equal((await cloudflareLogin(box, bad.exec)).body, "login failed");
+  assert.equal((await cloudflareLogin(box, bad.exec)).failed.body, "login failed");
 });
 
 test("runs no cloudflared for another host", async () => {
   const other = fakeExec(null);
-  assert.equal(await cloudflareLogin(box, other.exec), null);
+  assert.deepEqual(await cloudflareLogin(box, other.exec), { opened: false, failed: null });
   assert.equal(other.calls.length, 1);
 });

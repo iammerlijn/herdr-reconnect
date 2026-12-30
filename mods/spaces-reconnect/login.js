@@ -14,12 +14,13 @@ export HERDR_MACHINE="$1"
 exec script -qec 'hc machine login "$HERDR_MACHINE"' /dev/null`;
 
 // Logs in to one machine and returns the notification to show, or null.
-async function login(machine) {
+export async function login(machine) {
   const { name, target, state } = machine;
-  const failed = await cloudflareLogin(machine, exec);
-  if (failed) return failed;
+  const access = await cloudflareLogin(machine, exec);
+  if (access.failed) return access.failed;
   const r = await sshLogin(target);
-  if (r.code !== 0 || state !== "needs_login") return loginResult(name, r);
+  if (r.code !== 0) return loginResult(name, r);
+  if (state !== "needs_login") return access.opened ? null : loginResult(name, r);
   // Herdr retries a needs_login machine only every 10 minutes. `hc machine login`
   // reconnects now, but wants a terminal: `script` gives it one. ssh connected
   // without a prompt above, so there is nothing to type.
